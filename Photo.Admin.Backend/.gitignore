@@ -1,0 +1,19 @@
+﻿# AWS Secrets
+AWS__S3__AccessKey=*
+AWS__S3__SecretKey=*
+**/appsettings.*.json
+!appsettings.json
+!appsettings.Development.json
+
+# Build outputs
+**/bin/
+**/obj/
+
+# Visual Studio
+*.user
+*.suo
+**/Properties/launchSettings.json
+.env
+
+# Remove the .env line if it contains secrets - use .env.example instead
+.env

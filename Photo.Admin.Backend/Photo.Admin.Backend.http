@@ -1,0 +1,591 @@
+###############################################################################
+#  PHOTOGRAPHY CONTEST — END-TO-END WALKTHROUGH (sample data)
+#
+#  Run the requests TOP TO BOTTOM, one at a time ("Send Request" above each).
+#  Tokens and ids are captured automatically from earlier responses
+#  (# @name ...), so you don't need to copy/paste anything.
+#
+#  Works in Visual Studio 2022 (17.12+) and VS Code "REST Client".
+#
+#  BEFORE YOU START
+#   1. The Admin account comes from the "Admin" section in appsettings.json
+#      and is created automatically at startup if it doesn't exist yet.
+#   2. Start the API (http profile → http://localhost:5297).
+#   3. Sample images are in ./sample-images (generated placeholders).
+#
+#  All emails/passwords below are TEST data for local development only.
+###############################################################################
+
+@host = http://localhost:5297
+
+###############################################################################
+# STEP 1 — ADMIN LOGIN
+###############################################################################
+
+# @name adminLogin
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@gmail.com",
+  "password": "Admin@123"
+}
+
+###
+@adminToken = {{adminLogin.response.body.$.data.token}}
+
+###############################################################################
+# STEP 2 — ADMIN CREATES THE THREE JURY ACCOUNTS
+###############################################################################
+
+# @name createJury1
+POST {{host}}/api/admin/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "fullName": "Jury One",
+  "email": "jury1@contest.test",
+  "password": "Jury1@12345",
+  "role": "Jury",
+  "juryNumber": 1
+}
+
+###
+# @name createJury2
+POST {{host}}/api/admin/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "fullName": "Jury Two",
+  "email": "jury2@contest.test",
+  "password": "Jury2@12345",
+  "role": "Jury",
+  "juryNumber": 2
+}
+
+###
+# @name createJury3
+POST {{host}}/api/admin/staff
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "fullName": "Jury Three",
+  "email": "jury3@contest.test",
+  "password": "Jury3@12345",
+  "role": "Jury",
+  "juryNumber": 3
+}
+
+###############################################################################
+# STEP 3 — (optional) ADMIN SETS CONTEST SETTINGS
+#   Max score per jury = 10, top 3 winners per theme, optional selection limits
+###############################################################################
+
+PUT {{host}}/api/admin/settings
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "submissionOpen": true,
+  "submissionDeadline": "2027-03-31T23:59:59Z",
+  "maxScore": 10,
+  "winnersPerTheme": 3,
+  "selectionLimits": { "Nature": 100, "Wildlife": 250, "AerialView": 400 }
+}
+
+###############################################################################
+# STEP 4 — PARTICIPANT 1 REGISTERS
+#   Response contains a token and "requiresInitialPhotoUpload": true
+###############################################################################
+
+# @name user1Register
+POST {{host}}/api/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Arun Kumar",
+  "age": 29,
+  "gender": "Male",
+  "address": "12, Lake View Road, Anna Nagar",
+  "country": "India",
+  "state": "Tamil Nadu",
+  "pincode": "600040",
+  "photographyClub": "Chennai Shutterbugs",
+  "isdCode": "+91",
+  "mobileNumber": "9876543210",
+  "email": "arun.participant@contest.test",
+  "password": "Arun@12345",
+  "confirmPassword": "Arun@12345",
+  "acceptTerms": true
+}
+
+###
+@user1Token = {{user1Register.response.body.$.data.token}}
+
+###############################################################################
+# STEP 5 — PARTICIPANT 1: MANDATORY FIRST PHOTO UPLOAD (Nature)
+###############################################################################
+
+# @name user1Upload1
+POST {{host}}/api/photos
+Authorization: Bearer {{user1Token}}
+Content-Type: multipart/form-data; boundary=----ContestBoundary
+
+------ContestBoundary
+Content-Disposition: form-data; name="Theme"
+
+Nature
+------ContestBoundary
+Content-Disposition: form-data; name="Title"
+
+Morning Mist over Kodaikanal
+------ContestBoundary
+Content-Disposition: form-data; name="Description"
+
+Sunrise mist rolling across the hills, captured at 6 AM.
+------ContestBoundary
+Content-Disposition: form-data; name="Country"
+
+India
+------ContestBoundary
+Content-Disposition: form-data; name="Location"
+
+Kodaikanal, Tamil Nadu
+------ContestBoundary
+Content-Disposition: form-data; name="HasAward"
+
+false
+------ContestBoundary
+Content-Disposition: form-data; name="Image"; filename="nature.jpg"
+Content-Type: image/jpeg
+
+< ./sample-images/nature.jpg
+------ContestBoundary--
+
+###
+@user1Photo1 = {{user1Upload1.response.body.$.data.id}}
+
+###############################################################################
+# STEP 6 — PARTICIPANT 1: DASHBOARD (now requiresInitialPhotoUpload = false)
+###############################################################################
+
+GET {{host}}/api/profile/dashboard
+Authorization: Bearer {{user1Token}}
+
+###############################################################################
+# STEP 7 — PARTICIPANT 1: UPLOAD A SECOND PHOTO (Aerial View, award = yes)
+###############################################################################
+
+# @name user1Upload2
+POST {{host}}/api/photos
+Authorization: Bearer {{user1Token}}
+Content-Type: multipart/form-data; boundary=----ContestBoundary
+
+------ContestBoundary
+Content-Disposition: form-data; name="Theme"
+
+AerialView
+------ContestBoundary
+Content-Disposition: form-data; name="Title"
+
+Patterns of the Delta
+------ContestBoundary
+Content-Disposition: form-data; name="Description"
+
+Drone shot of river channels and paddy fields from 120 m.
+------ContestBoundary
+Content-Disposition: form-data; name="Country"
+
+India
+------ContestBoundary
+Content-Disposition: form-data; name="Location"
+
+Thanjavur, Tamil Nadu
+------ContestBoundary
+Content-Disposition: form-data; name="HasAward"
+
+true
+------ContestBoundary
+Content-Disposition: form-data; name="AwardDetails"
+
+Gold Medal, National Aerial Photography Salon 2025
+------ContestBoundary
+Content-Disposition: form-data; name="Image"; filename="aerial.png"
+Content-Type: image/png
+
+< ./sample-images/aerial.png
+------ContestBoundary--
+
+###
+@user1Photo2 = {{user1Upload2.response.body.$.data.id}}
+
+###############################################################################
+# STEP 8 — PARTICIPANT 1: UPDATE AN EXISTING PHOTO (new title + new image)
+###############################################################################
+
+PUT {{host}}/api/photos/{{user1Photo1}}
+Authorization: Bearer {{user1Token}}
+Content-Type: multipart/form-data; boundary=----ContestBoundary
+
+------ContestBoundary
+Content-Disposition: form-data; name="Theme"
+
+Nature
+------ContestBoundary
+Content-Disposition: form-data; name="Title"
+
+Morning Mist over Kodaikanal (edited)
+------ContestBoundary
+Content-Disposition: form-data; name="Description"
+
+Sunrise mist rolling across the Palani hills, captured at 6 AM.
+------ContestBoundary
+Content-Disposition: form-data; name="Country"
+
+India
+------ContestBoundary
+Content-Disposition: form-data; name="Location"
+
+Kodaikanal, Tamil Nadu
+------ContestBoundary
+Content-Disposition: form-data; name="HasAward"
+
+false
+------ContestBoundary
+Content-Disposition: form-data; name="Image"; filename="nature2.jpg"
+Content-Type: image/jpeg
+
+< ./sample-images/nature2.jpg
+------ContestBoundary--
+
+###############################################################################
+# STEP 9 — PARTICIPANT 1: VIEW / EDIT PROFILE, LIST OWN PHOTOS
+###############################################################################
+
+GET {{host}}/api/profile
+Authorization: Bearer {{user1Token}}
+
+###
+PUT {{host}}/api/profile
+Authorization: Bearer {{user1Token}}
+Content-Type: application/json
+
+{
+  "fullName": "Arun Kumar S",
+  "age": 29,
+  "gender": "Male",
+  "address": "12, Lake View Road, Anna Nagar",
+  "country": "India",
+  "state": "Tamil Nadu",
+  "pincode": "600040",
+  "photographyClub": "Chennai Shutterbugs",
+  "isdCode": "+91",
+  "mobileNumber": "9876543210"
+}
+
+###
+GET {{host}}/api/photos
+Authorization: Bearer {{user1Token}}
+
+###############################################################################
+# STEP 10 — PARTICIPANT 2 REGISTERS AND UPLOADS (Wildlife)
+###############################################################################
+
+# @name user2Register
+POST {{host}}/api/auth/register
+Content-Type: application/json
+
+{
+  "fullName": "Priya Nair",
+  "age": 34,
+  "gender": "Female",
+  "address": "45, MG Road",
+  "country": "India",
+  "state": "Kerala",
+  "pincode": "682016",
+  "isdCode": "+91",
+  "mobileNumber": "9123456780",
+  "email": "priya.participant@contest.test",
+  "password": "Priya@12345",
+  "confirmPassword": "Priya@12345",
+  "acceptTerms": true
+}
+
+###
+@user2Token = {{user2Register.response.body.$.data.token}}
+
+###
+# @name user2Upload1
+POST {{host}}/api/photos
+Authorization: Bearer {{user2Token}}
+Content-Type: multipart/form-data; boundary=----ContestBoundary
+
+------ContestBoundary
+Content-Disposition: form-data; name="Theme"
+
+Wildlife
+------ContestBoundary
+Content-Disposition: form-data; name="Title"
+
+Tusker at the Waterhole
+------ContestBoundary
+Content-Disposition: form-data; name="Description"
+
+A lone elephant cooling off in the late afternoon heat.
+------ContestBoundary
+Content-Disposition: form-data; name="Country"
+
+India
+------ContestBoundary
+Content-Disposition: form-data; name="Location"
+
+Periyar Tiger Reserve, Kerala
+------ContestBoundary
+Content-Disposition: form-data; name="HasAward"
+
+false
+------ContestBoundary
+Content-Disposition: form-data; name="Image"; filename="wildlife.jpg"
+Content-Type: image/jpeg
+
+< ./sample-images/wildlife.jpg
+------ContestBoundary--
+
+###
+@user2Photo1 = {{user2Upload1.response.body.$.data.id}}
+
+###############################################################################
+# STEP 11 — ADMIN: DASHBOARD, USERS, PHOTOS (search & filter)
+###############################################################################
+
+GET {{host}}/api/admin/dashboard
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/admin/users?role=User&page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/admin/photos?theme=Nature&page=1&pageSize=20
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/admin/photos?search=elephant
+Authorization: Bearer {{adminToken}}
+
+###############################################################################
+# STEP 12 — ADMIN: SELECTION PROCESS
+#   Select Arun's Nature photo and Priya's Wildlife photo (one by one),
+#   leave Arun's Aerial photo Pending → it gets auto-rejected in step 13.
+###############################################################################
+
+PUT {{host}}/api/admin/photos/{{user1Photo1}}/review
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "status": "Selected", "notes": "Strong composition" }
+
+###
+# Bulk version (same result) — select several ids at once
+PUT {{host}}/api/admin/photos/review
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "photoIds": [ "{{user2Photo1}}" ],
+  "status": "Selected"
+}
+
+###
+# Dashboard now shows Selected / Pending counts per theme
+GET {{host}}/api/admin/dashboard
+Authorization: Bearer {{adminToken}}
+
+###############################################################################
+# STEP 13 — ADMIN: OPEN JURY EVALUATION
+#   Closes submissions, marks all remaining Pending photos as Rejected,
+#   and locks the selection. (Participants can no longer edit after this.)
+###############################################################################
+
+POST {{host}}/api/admin/open-jury-evaluation
+Authorization: Bearer {{adminToken}}
+
+###############################################################################
+# STEP 14 — JURY 1: LOGIN, VIEW PHOTOS, SCORE, SUBMIT FINAL
+#   Jury sees only Selected photos, no photographer name, only own scores.
+###############################################################################
+
+# @name jury1Login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "jury1@contest.test", "password": "Jury1@12345" }
+
+###
+@jury1Token = {{jury1Login.response.body.$.data.token}}
+
+###
+GET {{host}}/api/jury/progress
+Authorization: Bearer {{jury1Token}}
+
+###
+GET {{host}}/api/jury/photos?scored=false
+Authorization: Bearer {{jury1Token}}
+
+###
+PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+Authorization: Bearer {{jury1Token}}
+Content-Type: application/json
+
+{ "score": 8.5, "comments": "Beautiful light" }
+
+###
+PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+Authorization: Bearer {{jury1Token}}
+Content-Type: application/json
+
+{ "score": 9, "comments": "Great timing" }
+
+###
+# Jury can change a score any time before final submission
+PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+Authorization: Bearer {{jury1Token}}
+Content-Type: application/json
+
+{ "score": 8, "comments": "Beautiful light, slightly soft focus" }
+
+###
+POST {{host}}/api/jury/submit-final
+Authorization: Bearer {{jury1Token}}
+
+###
+# After final submit this is rejected with 409 (scores locked)
+PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+Authorization: Bearer {{jury1Token}}
+Content-Type: application/json
+
+{ "score": 10 }
+
+###############################################################################
+# STEP 15 — JURY 2
+###############################################################################
+
+# @name jury2Login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "jury2@contest.test", "password": "Jury2@12345" }
+
+###
+@jury2Token = {{jury2Login.response.body.$.data.token}}
+
+###
+PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+Authorization: Bearer {{jury2Token}}
+Content-Type: application/json
+
+{ "score": 7.5 }
+
+###
+PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+Authorization: Bearer {{jury2Token}}
+Content-Type: application/json
+
+{ "score": 9.5 }
+
+###
+POST {{host}}/api/jury/submit-final
+Authorization: Bearer {{jury2Token}}
+
+###############################################################################
+# STEP 16 — JURY 3
+###############################################################################
+
+# @name jury3Login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "jury3@contest.test", "password": "Jury3@12345" }
+
+###
+@jury3Token = {{jury3Login.response.body.$.data.token}}
+
+###
+PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+Authorization: Bearer {{jury3Token}}
+Content-Type: application/json
+
+{ "score": 9 }
+
+###
+PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+Authorization: Bearer {{jury3Token}}
+Content-Type: application/json
+
+{ "score": 8 }
+
+###
+POST {{host}}/api/jury/submit-final
+Authorization: Bearer {{jury3Token}}
+
+###############################################################################
+# STEP 17 — ADMIN: REVIEW SCORES, RANKINGS, EXPORT
+###############################################################################
+
+# Each jury's progress and final-submission status
+GET {{host}}/api/admin/evaluation/juries
+Authorization: Bearer {{adminToken}}
+
+###
+# All individual scores (filter by jury or theme if needed)
+GET {{host}}/api/admin/evaluation/scores
+Authorization: Bearer {{adminToken}}
+
+###
+GET {{host}}/api/admin/evaluation/scores?juryNumber=2
+Authorization: Bearer {{adminToken}}
+
+###
+# Combined scores (Jury1/2/3, total, average) with rank per theme
+GET {{host}}/api/admin/evaluation/rankings
+Authorization: Bearer {{adminToken}}
+
+###
+# CSV report download
+GET {{host}}/api/admin/evaluation/export
+Authorization: Bearer {{adminToken}}
+
+###############################################################################
+# STEP 18 — ADMIN: PUBLISH RESULTS, THEN ANYONE CAN VIEW WINNERS
+###############################################################################
+
+POST {{host}}/api/admin/evaluation/publish
+Authorization: Bearer {{adminToken}}
+
+###
+# Public — no token needed
+GET {{host}}/api/results
+
+###############################################################################
+# EXTRA — FORGOT / RESET PASSWORD
+#   In Development the reset link is written to the API console log.
+#   Copy the token from that link into the reset request.
+###############################################################################
+
+POST {{host}}/api/auth/forgot-password
+Content-Type: application/json
+
+{ "email": "arun.participant@contest.test" }
+
+###
+POST {{host}}/api/auth/reset-password
+Content-Type: application/json
+
+{
+  "token": "PASTE-TOKEN-FROM-LOG",
+  "newPassword": "Arun@67890",
+  "confirmNewPassword": "Arun@67890"
+}

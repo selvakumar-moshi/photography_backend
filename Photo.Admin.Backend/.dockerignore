@@ -1,0 +1,14 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.git/
+.gitignore
+README.md
+Dockerfile
+.dockerignore
+appsettings.Development.json
+*.log
+*.tmp
+*.cache
