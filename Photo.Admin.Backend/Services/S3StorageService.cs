@@ -1,5 +1,6 @@
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Photo.Admin.Backend.Exceptions;
 using Photo.Admin.Backend.Interface;
@@ -29,6 +30,9 @@ namespace Photo.Admin.Backend.Services
         private readonly ILogger<S3StorageService> _logger;
         private readonly string _bucketName;
         private readonly string _region;
+
+        // Dedicated, size-bounded cache for signed read URLs (one entry per image).
+        private readonly MemoryCache _urlCache = new(new MemoryCacheOptions { SizeLimit = 50_000 });
 
         public S3StorageService(IAmazonS3 s3, IConfiguration configuration, IOptions<PhotoUploadOptions> options, ILogger<S3StorageService> logger)
         {
@@ -91,13 +95,28 @@ namespace Photo.Admin.Backend.Services
             if (!_options.UsePresignedUrls)
                 return $"https://{_bucketName}.s3.{_region}.amazonaws.com/{key}";
 
-            return _s3.GetPreSignedURL(new GetPreSignedUrlRequest
+            // Re-use the same signed URL for most of its lifetime. A fresh signature on every API call
+            // gives the browser a new URL each time, so every page view re-downloads full-size images.
+            return _urlCache.GetOrCreate($"s3url:{key}", entry =>
             {
-                BucketName = _bucketName,
-                Key = key,
-                Verb = HttpVerb.GET,
-                Expires = DateTime.UtcNow.AddMinutes(_options.PresignedUrlExpiryMinutes)
-            });
+                var lifetime = TimeSpan.FromMinutes(Math.Max(1, _options.PresignedUrlExpiryMinutes));
+                // Hand the URL out for 75% of its validity so clients always get >= 25% of the lifetime left.
+                entry.AbsoluteExpirationRelativeToNow = lifetime * 0.75;
+                entry.Size = 1;
+
+                return _s3.GetPreSignedURL(new GetPreSignedUrlRequest
+                {
+                    BucketName = _bucketName,
+                    Key = key,
+                    Verb = HttpVerb.GET,
+                    Expires = DateTime.UtcNow.Add(lifetime),
+                    // Let the viewer's browser (not shared proxies) cache the image while the URL is valid.
+                    ResponseHeaderOverrides = new ResponseHeaderOverrides
+                    {
+                        CacheControl = $"private, max-age={(int)(lifetime * 0.75).TotalSeconds}"
+                    }
+                });
+            })!;
         }
 
         private async Task<string> ValidateImageAsync(IFormFile file, CancellationToken ct)
