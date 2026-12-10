@@ -44,12 +44,16 @@ namespace Photo.Admin.Backend.Services
             {
                 new CreateIndexModel<User>(u.Ascending(x => x.Email), new CreateIndexOptions { Unique = true }),
                 new CreateIndexModel<User>(u.Ascending(x => x.Role)),
-                new CreateIndexModel<User>(u.Ascending(x => x.PasswordResetTokenHash), new CreateIndexOptions { Sparse = true })
+                new CreateIndexModel<User>(u.Ascending(x => x.PasswordResetTokenHash), new CreateIndexOptions { Sparse = true }),
+                // Sparse: staff accounts (and contestants awaiting the backfill) have no contestant number.
+                new CreateIndexModel<User>(u.Ascending(x => x.ContestantNumber), new CreateIndexOptions { Unique = true, Sparse = true })
             }, ct);
 
             var p = Builders<ContestPhoto>.IndexKeys;
             await _db.Photos.Indexes.CreateManyAsync(new[]
             {
+                // Guarantees every photograph's blind-judging code is unique.
+                new CreateIndexModel<ContestPhoto>(p.Ascending(x => x.EntryCode), new CreateIndexOptions { Unique = true, Sparse = true }),
                 new CreateIndexModel<ContestPhoto>(p.Ascending(x => x.UserId)),
                 new CreateIndexModel<ContestPhoto>(p.Ascending(x => x.Theme).Ascending(x => x.Status)),
                 new CreateIndexModel<ContestPhoto>(p.Descending(x => x.CreatedAt))

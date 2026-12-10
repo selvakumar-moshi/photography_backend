@@ -19,7 +19,8 @@ namespace Photo.Admin.Backend.Models
         Male,
         Female,
         Other,
-        PreferNotToSay
+        PreferNotToSay,
+        NonBinary // offered by the registration form (Male / Female / Non-binary); older values kept for existing records
     }
 
     public static class UserRoles

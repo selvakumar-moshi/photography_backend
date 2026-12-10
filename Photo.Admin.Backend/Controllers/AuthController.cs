@@ -30,6 +30,20 @@ namespace Photo.Admin.Backend.Controllers
         public async Task<IActionResult> Register([FromBody] RegisterRequest request, CancellationToken ct)
             => Success("Registration successful. Please upload your first photograph.", await _auth.RegisterAsync(request, ct), 201);
 
+        /// <summary>
+        /// Registration form helper: is this email still free? (trimmed, case-insensitive).
+        /// POST so the address is not written to URLs or access logs. Has its own, looser rate limit
+        /// because the form calls it as the user types; uniqueness is still enforced by register.
+        /// </summary>
+        [HttpPost("email-availability")]
+        [AllowAnonymous]
+        [EnableRateLimiting("email-check")]
+        public async Task<IActionResult> EmailAvailability([FromBody] EmailAvailabilityRequest request, CancellationToken ct)
+        {
+            var result = await _auth.CheckEmailAvailabilityAsync(request, ct);
+            return Success(result.Available ? "Email address is available." : result.Message!, result);
+        }
+
         [HttpPost("forgot-password")]
         [AllowAnonymous]
         public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request, CancellationToken ct)
@@ -51,7 +65,8 @@ namespace Photo.Admin.Backend.Controllers
         public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
         {
             await _auth.ChangePasswordAsync(CurrentUserId, request, ct);
-            return Success("Password changed successfully.");
+            // The token used for this request is no longer valid from here on.
+            return Success("Password updated successfully. Please log in with your new password.");
         }
 
         /// <summary>JWTs are stateless; logout is handled by the client discarding the token.</summary>

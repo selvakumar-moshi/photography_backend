@@ -127,11 +127,9 @@ builder.Services.AddAuthentication(options =>
             }
             return Task.CompletedTask;
         },
-        OnTokenValidated = context =>
-        {
-            Console.WriteLine("Token validated successfully");
-            return Task.CompletedTask;
-        }
+        // Signature and lifetime are valid; also require the token's session to still be current
+        // (changing or resetting the password ends all earlier sessions).
+        OnTokenValidated = SessionValidator.ValidateAsync
     };
 });
 
@@ -223,25 +221,57 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+    // Registration form email-availability check: called while the user types, so looser than "auth"
+    // but still limited to slow down email enumeration.
+    options.AddPolicy("email-check", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
 });
 
 // ========== Options ==========
 builder.Services.Configure<PhotoUploadOptions>(builder.Configuration.GetSection("PhotoUpload"));
 builder.Services.Configure<AppOptions>(builder.Configuration.GetSection("App"));
+// Contestant registration rules (edition, minimum age, contest time zone)
+builder.Services.Configure<RegistrationOptions>(builder.Configuration.GetSection("Registration"));
+// Server clock — the authoritative "registration date" for age eligibility
+builder.Services.AddSingleton(TimeProvider.System);
 // Admin account seeded at startup from the "Admin" section (override per environment via env vars / user-secrets)
 builder.Services.Configure<BootstrapAdminOptions>(builder.Configuration.GetSection("Admin"));
 
-// ========== AWS S3 ==========
-builder.Services.AddSingleton<IAmazonS3>(sp =>
+// ========== Image storage: AWS S3, or local disk in Development without AWS credentials ==========
+var awsCredentialsFile = AwsS3Configuration.ResolveProfilesLocation(builder.Configuration);
+var useLocalStorage = builder.Environment.IsDevelopment() && !File.Exists(awsCredentialsFile);
+if (useLocalStorage)
 {
-    var configuration = sp.GetRequiredService<IConfiguration>();
-    return AwsS3Configuration.ConfigureS3Client(configuration);
-});
-builder.Services.AddSingleton<IStorageService, S3StorageService>();
+    Console.WriteLine($"WARNING: No AWS credentials file at '{awsCredentialsFile}'. " +
+                      $"Development mode: photos are stored on local disk under '{LocalStorageService.FolderName}/'.");
+    builder.Services.AddSingleton<IStorageService, LocalStorageService>();
+}
+else
+{
+    builder.Services.AddSingleton<IAmazonS3>(sp =>
+    {
+        var configuration = sp.GetRequiredService<IConfiguration>();
+        return AwsS3Configuration.ConfigureS3Client(configuration);
+    });
+    builder.Services.AddSingleton<IStorageService, S3StorageService>();
+}
 
 // ========== MongoDB ==========
 builder.Services.AddSingleton<MongoDbContext>();
 builder.Services.AddHostedService<DatabaseInitializer>();
+
+// ========== Blind judging: contestant numbers, photo entry codes, metadata-free judging copies ==========
+builder.Services.AddSingleton<IEntryCodeService, EntryCodeService>();
+builder.Services.AddSingleton<IJudgingImageService, JudgingImageService>();
+// Registered after DatabaseInitializer so the unique indexes exist before codes are back-filled.
+builder.Services.AddHostedService<BlindJudgingBackfillService>();
 
 // ========== Application services ==========
 builder.Services.AddScoped<IJwtService, JwtService>();
@@ -286,6 +316,18 @@ if (app.Environment.IsDevelopment())
 else
 {
     app.UseHttpsRedirection();
+}
+
+// Development-only: serve locally stored photos (see LocalStorageService)
+if (useLocalStorage)
+{
+    var uploadsRoot = LocalStorageService.GetRootPath(app.Environment);
+    Directory.CreateDirectory(uploadsRoot);
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsRoot),
+        RequestPath = LocalStorageService.RequestPath
+    });
 }
 
 // Use CORS

@@ -17,3 +17,5 @@ AWS__S3__SecretKey=*
 
 # Remove the .env line if it contains secrets - use .env.example instead
 .env
+# Development-only local photo storage (LocalStorageService)
+uploads/

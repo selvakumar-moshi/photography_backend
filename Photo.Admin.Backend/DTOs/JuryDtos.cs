@@ -4,19 +4,19 @@ using Photo.Admin.Backend.Models;
 namespace Photo.Admin.Backend.DTOs
 {
     /// <summary>
-    /// What a jury member sees: photo details and ONLY their own score.
-    /// Photographer identity and other juries' scores are deliberately excluded.
+    /// What a jury member sees: the image, its entry code and ONLY their own score (blind judging).
+    /// Photographer identity, the contestant's title/description/location/award text, upload times and other
+    /// juries' scores are deliberately excluded. The internal database id is not exposed either: PhotoId is the
+    /// entry code, and the jury endpoints take it in place of an id.
     /// </summary>
     public class JuryPhotoDto
     {
+        /// <summary>Same value as <see cref="EntryCode"/>; use it in /api/jury/photos/{photoId} routes.</summary>
         public string PhotoId { get; set; } = string.Empty;
+        public string EntryCode { get; set; } = string.Empty;
         public PhotoTheme Theme { get; set; }
-        public string Title { get; set; } = string.Empty;
-        public string Description { get; set; } = string.Empty;
-        public string Country { get; set; } = string.Empty;
-        public string Location { get; set; } = string.Empty;
-        public bool HasAward { get; set; }
-        public string? AwardDetails { get; set; }
+
+        /// <summary>Judging copy (metadata removed).</summary>
         public string ImageUrl { get; set; } = string.Empty;
 
         public decimal? MyScore { get; set; }

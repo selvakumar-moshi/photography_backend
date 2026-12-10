@@ -46,6 +46,16 @@ namespace Photo.Admin.Backend.Services
             dto.MobileNumber = u.MobileNumber;
             dto.Email = u.Email;
             dto.Role = u.Role;
+            dto.ContestantNumber = u.ContestantNumber;
+            dto.Salutation = u.Salutation;
+            dto.FirstName = u.FirstName;
+            dto.MiddleName = u.MiddleName;
+            dto.LastName = u.LastName;
+            dto.DateOfBirth = u.DateOfBirth.HasValue ? DateOnly.FromDateTime(u.DateOfBirth.Value) : null;
+            dto.PhotographicHonours = u.PhotographicHonours;
+            dto.City = u.City;
+            dto.CountryCode = u.CountryCode;
+            dto.MobileCountryCode = u.MobileCountryCode;
             dto.JuryNumber = u.JuryNumber;
             dto.CreatedAt = u.CreatedAt;
             dto.UpdatedAt = u.UpdatedAt;
@@ -61,17 +71,20 @@ namespace Photo.Admin.Backend.Services
             dto.PhotoCount = photoCount;
             dto.LastLoginAt = u.LastLoginAt;
             dto.TermsAcceptedAt = u.TermsAcceptedAt;
+            dto.TermsAcceptedEdition = u.TermsAcceptedEdition;
             return dto;
         }
 
         public static T FillPhoto<T>(this T dto, ContestPhoto p, string imageUrl, bool isEditable) where T : PhotoDto
         {
             dto.Id = p.Id;
+            dto.EntryCode = p.EntryCode;
             dto.Theme = p.Theme;
             dto.Title = p.Title;
             dto.Description = p.Description;
             dto.Country = p.Country;
             dto.Location = p.Location;
+            dto.CameraModel = p.CameraModel;
             dto.HasAward = p.HasAward;
             dto.AwardDetails = p.AwardDetails;
             dto.ImageUrl = imageUrl;
@@ -83,29 +96,52 @@ namespace Photo.Admin.Backend.Services
             return dto;
         }
 
-        public static AdminPhotoDto ToAdminPhotoDto(this ContestPhoto p, string imageUrl, User? owner)
+        /// <summary>
+        /// Admin view of a photograph. <paramref name="judgingImageUrl"/> must be the metadata-free judging copy.
+        /// While <paramref name="revealed"/> is false only the entry code, image and curation fields are filled in:
+        /// no contestant id/name/number, no contestant-written text (title, description, location, award details,
+        /// file name) and no upload times — upload times would let photographs be grouped by who uploaded them.
+        /// </summary>
+        public static AdminPhotoDto ToAdminPhotoDto(this ContestPhoto p, string judgingImageUrl, User? owner, bool revealed)
         {
-            var dto = new AdminPhotoDto().FillPhoto(p, imageUrl, isEditable: false);
-            dto.Status = p.Status;
+            var dto = new AdminPhotoDto
+            {
+                Id = p.Id,
+                EntryCode = p.EntryCode,
+                Theme = p.Theme,
+                Status = p.Status,
+                HasAward = p.HasAward,
+                ImageUrl = judgingImageUrl,
+                FileSizeBytes = p.FileSizeBytes,
+                ReviewedAt = p.ReviewedAt,
+                ReviewNotes = p.ReviewNotes,
+                IdentityRevealed = revealed
+            };
+            if (!revealed) return dto;
+
+            dto.Title = p.Title;
+            dto.Description = p.Description;
+            dto.Country = p.Country;
+            dto.Location = p.Location;
+            dto.CameraModel = p.CameraModel;
+            dto.AwardDetails = p.AwardDetails;
+            dto.OriginalFileName = p.OriginalFileName;
+            dto.CreatedAt = p.CreatedAt;
+            dto.UpdatedAt = p.UpdatedAt;
             dto.UserId = p.UserId;
+            dto.ContestantNumber = owner?.ContestantNumber;
             dto.PhotographerName = owner?.FullName ?? string.Empty;
             dto.PhotographerEmail = owner?.Email ?? string.Empty;
-            dto.ReviewedAt = p.ReviewedAt;
-            dto.ReviewNotes = p.ReviewNotes;
             return dto;
         }
 
-        public static JuryPhotoDto ToJuryPhotoDto(this ContestPhoto p, string imageUrl, JuryScore? myScore) => new()
+        /// <summary>Jury view: entry code, judging image and the jury member's own score only.</summary>
+        public static JuryPhotoDto ToJuryPhotoDto(this ContestPhoto p, string judgingImageUrl, JuryScore? myScore) => new()
         {
-            PhotoId = p.Id,
+            PhotoId = p.EntryCode ?? string.Empty,
+            EntryCode = p.EntryCode ?? string.Empty,
             Theme = p.Theme,
-            Title = p.Title,
-            Description = p.Description,
-            Country = p.Country,
-            Location = p.Location,
-            HasAward = p.HasAward,
-            AwardDetails = p.AwardDetails,
-            ImageUrl = imageUrl,
+            ImageUrl = judgingImageUrl,
             MyScore = myScore?.Score,
             MyComments = myScore?.Comments,
             ScoredAt = myScore?.UpdatedAt ?? myScore?.CreatedAt

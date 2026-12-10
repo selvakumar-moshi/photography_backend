@@ -11,7 +11,7 @@ namespace Photo.Admin.Backend.Services
         {
             var awsSection = configuration.GetSection("AWS");
             string profile = awsSection["Profile"];
-            string profilesLocation = awsSection["ProfilesLocation"];
+            string profilesLocation = ResolveProfilesLocation(configuration);
             string region = configuration["AWS:Region"];
 
             // FIX: fail loudly and specifically if the file isn't where config says it is,
@@ -20,7 +20,7 @@ namespace Photo.Admin.Backend.Services
             {
                 throw new InvalidOperationException(
                     $"AWS credentials file not found at '{profilesLocation}'. " +
-                    $"Check AWS:ProfilesLocation in appsettings.json.");
+                    $"Create it there, or set AWS:ProfilesLocation in appsettings to its full path.");
             }
 
             var chain = new CredentialProfileStoreChain(profilesLocation);
@@ -46,6 +46,19 @@ namespace Photo.Admin.Backend.Services
 
             var credentials = new BasicAWSCredentials(immutable.AccessKey, immutable.SecretKey);
             return new AmazonS3Client(credentials, RegionEndpoint.GetBySystemName(region));
+        }
+
+        /// <summary>
+        /// AWS:ProfilesLocation if set; otherwise the standard per-user AWS file
+        /// (%USERPROFILE%\.aws\credentials on Windows, ~/.aws/credentials elsewhere),
+        /// which keeps keys out of the repository.
+        /// </summary>
+        public static string ResolveProfilesLocation(IConfiguration configuration)
+        {
+            var configured = configuration["AWS:ProfilesLocation"];
+            return string.IsNullOrWhiteSpace(configured)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aws", "credentials")
+                : configured;
         }
     }
 }

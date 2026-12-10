@@ -12,6 +12,12 @@ namespace Photo.Admin.Backend.Models
         /// <summary>S3 folder inside the bucket. Objects are stored as {KeyPrefix}/{userId}/{guid}.{ext}.</summary>
         public string KeyPrefix { get; set; } = "photography";
 
+        /// <summary>
+        /// Folder for the metadata-free judging copies shown to Admin and Jury. Objects are stored as
+        /// {JudgingKeyPrefix}/{EntryCode}-{random}.jpg, so the path carries no contestant id.
+        /// </summary>
+        public string JudgingKeyPrefix { get; set; } = "judging";
+
         /// <summary>When true (recommended) images are served via short-lived pre-signed URLs, so the bucket can stay private.</summary>
         public bool UsePresignedUrls { get; set; } = true;
         public int PresignedUrlExpiryMinutes { get; set; } = 60;
@@ -30,6 +36,25 @@ namespace Photo.Admin.Backend.Models
         public string? Email { get; set; }
         public string? Password { get; set; }
         public string FullName { get; set; } = "Administrator";
+    }
+
+    /// <summary>
+    /// Bound from the "Registration" section. Rules for the contestant registration form;
+    /// the server's own clock (in <see cref="TimeZoneId"/>) is the authoritative registration date.
+    /// </summary>
+    public class RegistrationOptions
+    {
+        /// <summary>Contest edition recorded against the Terms and Conditions acceptance.</summary>
+        public string ContestEdition { get; set; } = "DJMPC 2027";
+
+        /// <summary>Contestants must have completed this many years on the registration date.</summary>
+        public int MinimumAge { get; set; } = 18;
+
+        /// <summary>IANA or Windows time zone id used to decide "today" for age eligibility.</summary>
+        public string TimeZoneId { get; set; } = "Asia/Kolkata";
+
+        // No registration opening/closing dates by design: the Admin team enables and disables the
+        // registration link on the DJMPC website manually.
     }
 
     /// <summary>Bound from the "App" configuration section.</summary>

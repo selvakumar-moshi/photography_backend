@@ -13,15 +13,20 @@ namespace Photo.Admin.Backend.Services
         private readonly MongoDbContext _db;
         private readonly IStorageService _storage;
         private readonly IContestSettingsService _settings;
+        private readonly IEntryCodeService _codes;
+        private readonly IJudgingImageService _judging;
         private readonly PhotoUploadOptions _options;
         private readonly ILogger<PhotoService> _logger;
 
         public PhotoService(MongoDbContext db, IStorageService storage, IContestSettingsService settings,
+            IEntryCodeService codes, IJudgingImageService judging,
             IOptions<PhotoUploadOptions> options, ILogger<PhotoService> logger)
         {
             _db = db;
             _storage = storage;
             _settings = settings;
+            _codes = codes;
+            _judging = judging;
             _options = options.Value;
             _logger = logger;
         }
@@ -49,16 +54,32 @@ namespace Photo.Admin.Backend.Services
             if (count >= _options.MaxPhotosPerUser)
                 throw new ConflictException($"You can upload a maximum of {_options.MaxPhotosPerUser} photographs.");
 
+            var entryCode = await _codes.NewEntryCodeAsync(request.Theme!.Value, ct);
             var stored = await _storage.UploadImageAsync(request.Image!, userId, ct);
+
+            // Metadata-free copy for Admin and Jury, named by the entry code only.
+            string judgingKey;
+            try
+            {
+                judgingKey = await _judging.CreateAsync(await ReadAllAsync(request.Image!, ct), entryCode, ct);
+            }
+            catch
+            {
+                await _storage.DeleteAsync(stored.Key, CancellationToken.None);
+                throw;
+            }
 
             var photo = new ContestPhoto
             {
                 UserId = userId,
+                EntryCode = entryCode,
+                JudgingKey = judgingKey,
                 Theme = request.Theme!.Value,
                 Title = request.Title.Trim(),
                 Description = request.Description.Trim(),
                 Country = request.Country.Trim(),
                 Location = request.Location.Trim(),
+                CameraModel = request.CameraModel.Trim(),
                 HasAward = request.HasAward!.Value,
                 AwardDetails = request.HasAward == true ? request.AwardDetails?.Trim() : null,
                 S3Key = stored.Key,
@@ -71,13 +92,17 @@ namespace Photo.Admin.Backend.Services
             {
                 await _db.Photos.InsertOneAsync(photo, cancellationToken: ct);
             }
-            catch
+            catch (Exception ex)
             {
-                await _storage.DeleteAsync(stored.Key, CancellationToken.None); // roll back the S3 upload
+                // roll back both stored files
+                await _storage.DeleteAsync(stored.Key, CancellationToken.None);
+                await _storage.DeleteAsync(judgingKey, CancellationToken.None);
+                if (ex is MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey })
+                    throw new ConflictException("The photograph could not be registered. Please upload it again.");
                 throw;
             }
 
-            _logger.LogInformation("User {UserId} uploaded photo {PhotoId}", userId, photo.Id);
+            _logger.LogInformation("User {UserId} uploaded photo {PhotoId} ({EntryCode})", userId, photo.Id, photo.EntryCode);
             return ToDto(photo, submissionOpen: true);
         }
 
@@ -90,37 +115,80 @@ namespace Photo.Admin.Backend.Services
             var photo = await GetOwnedAsync(userId, photoId, ct);
             EnsureEditable(photo);
 
-            string? oldKey = null;
-            if (request.Image != null)
+            // The entry code starts with the theme abbreviation, so a theme change, or a code still carrying an
+            // older abbreviation (WL/NA), means a new code (and a newly named judging copy).
+            var theme = request.Theme!.Value;
+            var entryCode = photo.Theme != theme || !EntryCodeFormat.HasThemePrefix(photo.EntryCode, theme)
+                ? await _codes.NewEntryCodeAsync(theme, ct)
+                : photo.EntryCode!;
+            var needsJudgingCopy = request.Image != null || entryCode != photo.EntryCode || string.IsNullOrEmpty(photo.JudgingKey);
+
+            var created = new List<string>();   // files written by this request: removed again if it fails
+            var obsolete = new List<string>();  // files replaced by this request: removed once it succeeds
+            try
             {
-                var stored = await _storage.UploadImageAsync(request.Image, userId, ct);
-                oldKey = photo.S3Key;
-                photo.S3Key = stored.Key;
-                photo.OriginalFileName = stored.OriginalFileName;
-                photo.ContentType = stored.ContentType;
-                photo.FileSizeBytes = stored.SizeBytes;
+                byte[]? source = null;
+                if (request.Image != null)
+                {
+                    var stored = await _storage.UploadImageAsync(request.Image, userId, ct);
+                    created.Add(stored.Key);
+                    obsolete.Add(photo.S3Key);
+                    photo.S3Key = stored.Key;
+                    photo.OriginalFileName = stored.OriginalFileName;
+                    photo.ContentType = stored.ContentType;
+                    photo.FileSizeBytes = stored.SizeBytes;
+                    source = await ReadAllAsync(request.Image, ct);
+                }
+
+                if (needsJudgingCopy)
+                {
+                    source ??= await _storage.ReadAsync(photo.S3Key, ct);
+                    var judgingKey = await _judging.CreateAsync(source, entryCode, ct);
+                    created.Add(judgingKey);
+                    if (!string.IsNullOrEmpty(photo.JudgingKey)) obsolete.Add(photo.JudgingKey);
+                    photo.JudgingKey = judgingKey;
+                }
+            }
+            catch
+            {
+                foreach (var key in created) await _storage.DeleteAsync(key, CancellationToken.None);
+                throw;
             }
 
-            photo.Theme = request.Theme!.Value;
+            photo.EntryCode = entryCode;
+            photo.Theme = theme;
             photo.Title = request.Title.Trim();
             photo.Description = request.Description.Trim();
             photo.Country = request.Country.Trim();
             photo.Location = request.Location.Trim();
+            // Kept as it is unless the contestant sent a new one (also when only the image is replaced).
+            if (!string.IsNullOrWhiteSpace(request.CameraModel))
+                photo.CameraModel = request.CameraModel.Trim();
             photo.HasAward = request.HasAward!.Value;
             photo.AwardDetails = photo.HasAward ? request.AwardDetails?.Trim() : null;
             photo.UpdatedAt = DateTime.UtcNow;
 
             // Only replace if still Pending, guarding against a concurrent admin review.
-            var result = await _db.Photos.ReplaceOneAsync(
-                x => x.Id == photo.Id && x.UserId == userId && x.Status == PhotoStatus.Pending, photo, cancellationToken: ct);
+            ReplaceOneResult result;
+            try
+            {
+                result = await _db.Photos.ReplaceOneAsync(
+                    x => x.Id == photo.Id && x.UserId == userId && x.Status == PhotoStatus.Pending, photo, cancellationToken: ct);
+            }
+            catch
+            {
+                // Keep storage and MongoDB in step: the record still points at the old files, so drop the new ones.
+                foreach (var key in created) await _storage.DeleteAsync(key, CancellationToken.None);
+                throw;
+            }
 
             if (result.ModifiedCount == 0)
             {
-                if (oldKey != null) await _storage.DeleteAsync(photo.S3Key, CancellationToken.None);
+                foreach (var key in created) await _storage.DeleteAsync(key, CancellationToken.None);
                 throw new ConflictException("This photograph has already been reviewed and can no longer be edited.");
             }
 
-            if (oldKey != null) await _storage.DeleteAsync(oldKey, ct);
+            foreach (var key in obsolete) await _storage.DeleteAsync(key, ct);
             return ToDto(photo, submissionOpen: true);
         }
 
@@ -142,6 +210,15 @@ namespace Photo.Admin.Backend.Services
                 throw new ConflictException("This photograph has already been reviewed and can no longer be deleted.");
 
             await _storage.DeleteAsync(photo.S3Key, ct);
+            if (!string.IsNullOrEmpty(photo.JudgingKey)) await _storage.DeleteAsync(photo.JudgingKey, ct);
+        }
+
+        private static async Task<byte[]> ReadAllAsync(IFormFile file, CancellationToken ct)
+        {
+            using var buffer = new MemoryStream((int)Math.Min(file.Length, int.MaxValue));
+            await using var stream = file.OpenReadStream();
+            await stream.CopyToAsync(buffer, ct);
+            return buffer.ToArray();
         }
 
         private async Task<ContestPhoto> GetOwnedAsync(string userId, string photoId, CancellationToken ct)

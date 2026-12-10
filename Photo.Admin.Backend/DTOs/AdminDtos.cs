@@ -26,12 +26,17 @@ namespace Photo.Admin.Backend.DTOs
         public PhotoTheme? Theme { get; set; }
         public PhotoStatus? Status { get; set; }
 
-        /// <summary>Matches title, description, location or country (case-insensitive).</summary>
+        /// <summary>
+        /// While judging is blind: matches the entry code only. After identities are revealed: also title,
+        /// description, location or country (case-insensitive).
+        /// </summary>
         [StringLength(100)]
         public string? Search { get; set; }
 
+        /// <summary>Only allowed after identities are revealed (it would link a contestant to entry codes).</summary>
         public string? UserId { get; set; }
 
+        /// <summary>Only allowed after identities are revealed.</summary>
         [StringLength(100)]
         public string? Country { get; set; }
 
@@ -40,7 +45,7 @@ namespace Photo.Admin.Backend.DTOs
 
     public class UserFilterRequest : PagedQuery
     {
-        /// <summary>Matches full name, email or mobile number.</summary>
+        /// <summary>Matches full name, email, mobile number or contestant number.</summary>
         [StringLength(100)]
         public string? Search { get; set; }
 
@@ -54,22 +59,55 @@ namespace Photo.Admin.Backend.DTOs
         public int PhotoCount { get; set; }
         public DateTime? LastLoginAt { get; set; }
         public DateTime? TermsAcceptedAt { get; set; }
+        public string? TermsAcceptedEdition { get; set; }
     }
 
     public class AdminUserDetailDto
     {
         public AdminUserDto User { get; set; } = new();
+
+        /// <summary>All of the contestant's photographs (always returned to Admin, including during blind judging).</summary>
         public List<AdminPhotoDto> Photos { get; set; } = new();
+
+        /// <summary>Kept for API compatibility; always false now that Admin always sees a contestant's photographs.</summary>
+        public bool PhotosHidden { get; set; }
     }
 
-    public class AdminPhotoDto : PhotoDto
+    /// <summary>
+    /// A photograph as Admin sees it. While judging is blind (<see cref="IdentityRevealed"/> = false) it carries only
+    /// the entry code, the metadata-free judging image and curation fields; everything that could identify the
+    /// photographer — or group photographs by photographer — is null.
+    /// </summary>
+    public class AdminPhotoDto
     {
+        public string Id { get; set; } = string.Empty;
+        public string? EntryCode { get; set; }
+        public PhotoTheme Theme { get; set; }
         public PhotoStatus Status { get; set; }
-        public string UserId { get; set; } = string.Empty;
-        public string PhotographerName { get; set; } = string.Empty;
-        public string PhotographerEmail { get; set; } = string.Empty;
+        public bool HasAward { get; set; }
+
+        /// <summary>Judging copy (metadata removed). Empty while the copy is still being prepared.</summary>
+        public string ImageUrl { get; set; } = string.Empty;
+        public long FileSizeBytes { get; set; }
         public DateTime? ReviewedAt { get; set; }
         public string? ReviewNotes { get; set; }
+
+        public bool IdentityRevealed { get; set; }
+
+        // ── Only after identities are revealed ──
+        public string? Title { get; set; }
+        public string? Description { get; set; }
+        public string? Country { get; set; }
+        public string? Location { get; set; }
+        public string? CameraModel { get; set; }
+        public string? AwardDetails { get; set; }
+        public string? OriginalFileName { get; set; }
+        public DateTime? CreatedAt { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? UserId { get; set; }
+        public string? ContestantNumber { get; set; }
+        public string? PhotographerName { get; set; }
+        public string? PhotographerEmail { get; set; }
     }
 
     public class ReviewPhotoRequest
@@ -136,6 +174,13 @@ namespace Photo.Admin.Backend.DTOs
         /// <summary>Required when Role = Jury (1, 2 or 3).</summary>
         [Range(JuryPanel.MinJuryNumber, JuryPanel.MaxJuryNumber)]
         public int? JuryNumber { get; set; }
+    }
+
+    /// <summary>What was removed when an admin deleted a photograph.</summary>
+    public class DeletePhotoResultDto
+    {
+        public string PhotoId { get; set; } = string.Empty;
+        public int JuryScoresDeleted { get; set; }
     }
 
     public class SetUserActiveRequest

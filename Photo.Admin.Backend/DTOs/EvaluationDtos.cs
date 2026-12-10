@@ -6,7 +6,10 @@ namespace Photo.Admin.Backend.DTOs
     {
         public string ScoreId { get; set; } = string.Empty;
         public string PhotoId { get; set; } = string.Empty;
-        public string PhotoTitle { get; set; } = string.Empty;
+        public string? EntryCode { get; set; }
+
+        /// <summary>Null while judging is blind.</summary>
+        public string? PhotoTitle { get; set; }
         public PhotoTheme Theme { get; set; }
         public int JuryNumber { get; set; }
         public string JuryName { get; set; } = string.Empty;
@@ -30,13 +33,20 @@ namespace Photo.Admin.Backend.DTOs
     {
         public int Rank { get; set; }
         public string PhotoId { get; set; } = string.Empty;
-        public string Title { get; set; } = string.Empty;
+        public string? EntryCode { get; set; }
         public PhotoTheme Theme { get; set; }
+
+        /// <summary>Judging copy (metadata removed).</summary>
         public string ImageUrl { get; set; } = string.Empty;
-        public string UserId { get; set; } = string.Empty;
-        public string PhotographerName { get; set; } = string.Empty;
-        public string PhotographerEmail { get; set; } = string.Empty;
-        public string Country { get; set; } = string.Empty;
+
+        /// <summary>False until every jury has made its final submission; the fields below are null until then.</summary>
+        public bool IdentityRevealed { get; set; }
+        public string? Title { get; set; }
+        public string? UserId { get; set; }
+        public string? ContestantNumber { get; set; }
+        public string? PhotographerName { get; set; }
+        public string? PhotographerEmail { get; set; }
+        public string? Country { get; set; }
         public decimal? Jury1Score { get; set; }
         public decimal? Jury2Score { get; set; }
         public decimal? Jury3Score { get; set; }
@@ -64,6 +74,7 @@ namespace Photo.Admin.Backend.DTOs
     {
         public PhotoTheme Theme { get; set; }
         public int Rank { get; set; }
+        public string? EntryCode { get; set; }
         public string PhotoTitle { get; set; } = string.Empty;
         public string PhotographerName { get; set; } = string.Empty;
         public string Country { get; set; } = string.Empty;
