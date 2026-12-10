@@ -74,6 +74,14 @@ namespace Photo.Admin.Backend.Controllers
         public async Task<IActionResult> FinalizeSelection([FromQuery] PhotoTheme? theme, CancellationToken ct)
             => Success("Selection finalized", await _admin.FinalizeSelectionAsync(CurrentUserId, theme, ct));
 
+        /// <summary>
+        /// Permanently delete one unwanted / inappropriate photograph (record, jury scores and image files).
+        /// The contestant's registration and other photographs are not touched. Admin only (class-level [Authorize]).
+        /// </summary>
+        [HttpDelete("photos/{id}")]
+        public async Task<IActionResult> DeletePhoto(string id, CancellationToken ct)
+            => Success("Photograph deleted", await _admin.DeletePhotoAsync(CurrentUserId, id, ct));
+
         // ── Contest settings / workflow ──
 
         [HttpGet("settings")]

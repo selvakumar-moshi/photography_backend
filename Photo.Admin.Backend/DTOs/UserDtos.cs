@@ -18,6 +18,20 @@ namespace Photo.Admin.Backend.DTOs
         public string? MobileNumber { get; set; }
         public string Email { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
+
+        /// <summary>Contestants only, e.g. "DJMPC27-00255".</summary>
+        public string? ContestantNumber { get; set; }
+
+        // Registration-form details (null for accounts created before these fields existed, and for staff)
+        public string? Salutation { get; set; }
+        public string? FirstName { get; set; }
+        public string? MiddleName { get; set; }
+        public string? LastName { get; set; }
+        public DateOnly? DateOfBirth { get; set; }
+        public List<string>? PhotographicHonours { get; set; }
+        public string? City { get; set; }
+        public string? CountryCode { get; set; }
+        public string? MobileCountryCode { get; set; }
         public int? JuryNumber { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }

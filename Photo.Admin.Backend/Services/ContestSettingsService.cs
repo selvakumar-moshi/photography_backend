@@ -67,6 +67,21 @@ namespace Photo.Admin.Backend.Services
             return ToDto(settings);
         }
 
+        public async Task<bool> AreIdentitiesRevealedAsync(ContestSettings settings, CancellationToken ct = default)
+        {
+            if (settings.ResultsPublished) return true;
+            if (!settings.JuryEvaluationOpen) return false;
+
+            var submitted = await _db.Users
+                .Find(u => u.Role == UserRoles.Jury && u.IsActive && u.JuryNumber != null && u.JuryFinalSubmittedAt != null)
+                .Project(u => u.JuryNumber)
+                .ToListAsync(ct);
+
+            for (var n = JuryPanel.MinJuryNumber; n <= JuryPanel.MaxJuryNumber; n++)
+                if (!submitted.Contains(n)) return false;
+            return true;
+        }
+
         public ContestSettingsDto ToDto(ContestSettings s) => new()
         {
             SubmissionOpen = s.SubmissionOpen,

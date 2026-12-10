@@ -26,6 +26,7 @@ namespace Photo.Admin.Backend.Controllers
         public async Task<IActionResult> Photos([FromQuery] JuryPhotoFilterRequest filter, CancellationToken ct)
             => Success("Photos retrieved", await _jury.GetPhotosAsync(CurrentUserId, filter, ct));
 
+        /// <param name="photoId">The photograph's entry code, e.g. WP-27-7K4Q9 (the PhotoId returned by the list).</param>
         [HttpGet("photos/{photoId}")]
         public async Task<IActionResult> Photo(string photoId, CancellationToken ct)
             => Success("Photo retrieved", await _jury.GetPhotoAsync(CurrentUserId, photoId, ct));

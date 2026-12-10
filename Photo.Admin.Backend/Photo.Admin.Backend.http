@@ -167,6 +167,8 @@ Content-Type: image/jpeg
 
 ###
 @user1Photo1 = {{user1Upload1.response.body.$.data.id}}
+# Blind-judging entry code (e.g. NA-27-7K4Q9): jury routes take this instead of the id
+@user1Code1 = {{user1Upload1.response.body.$.data.entryCode}}
 
 ###############################################################################
 # STEP 6 — PARTICIPANT 1: DASHBOARD (now requiresInitialPhotoUpload = false)
@@ -356,6 +358,7 @@ Content-Type: image/jpeg
 
 ###
 @user2Photo1 = {{user2Upload1.response.body.$.data.id}}
+@user2Code1 = {{user2Upload1.response.body.$.data.entryCode}}
 
 ###############################################################################
 # STEP 11 — ADMIN: DASHBOARD, USERS, PHOTOS (search & filter)
@@ -373,7 +376,8 @@ GET {{host}}/api/admin/photos?theme=Nature&page=1&pageSize=20
 Authorization: Bearer {{adminToken}}
 
 ###
-GET {{host}}/api/admin/photos?search=elephant
+# While judging is blind, search matches the entry code only (title/description search returns after all juries submit)
+GET {{host}}/api/admin/photos?search={{user1Code1}}
 Authorization: Bearer {{adminToken}}
 
 ###############################################################################
@@ -436,14 +440,14 @@ GET {{host}}/api/jury/photos?scored=false
 Authorization: Bearer {{jury1Token}}
 
 ###
-PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user1Code1}}/score
 Authorization: Bearer {{jury1Token}}
 Content-Type: application/json
 
 { "score": 8.5, "comments": "Beautiful light" }
 
 ###
-PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user2Code1}}/score
 Authorization: Bearer {{jury1Token}}
 Content-Type: application/json
 
@@ -451,7 +455,7 @@ Content-Type: application/json
 
 ###
 # Jury can change a score any time before final submission
-PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user1Code1}}/score
 Authorization: Bearer {{jury1Token}}
 Content-Type: application/json
 
@@ -463,7 +467,7 @@ Authorization: Bearer {{jury1Token}}
 
 ###
 # After final submit this is rejected with 409 (scores locked)
-PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user1Code1}}/score
 Authorization: Bearer {{jury1Token}}
 Content-Type: application/json
 
@@ -483,14 +487,14 @@ Content-Type: application/json
 @jury2Token = {{jury2Login.response.body.$.data.token}}
 
 ###
-PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user1Code1}}/score
 Authorization: Bearer {{jury2Token}}
 Content-Type: application/json
 
 { "score": 7.5 }
 
 ###
-PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user2Code1}}/score
 Authorization: Bearer {{jury2Token}}
 Content-Type: application/json
 
@@ -514,14 +518,14 @@ Content-Type: application/json
 @jury3Token = {{jury3Login.response.body.$.data.token}}
 
 ###
-PUT {{host}}/api/jury/photos/{{user1Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user1Code1}}/score
 Authorization: Bearer {{jury3Token}}
 Content-Type: application/json
 
 { "score": 9 }
 
 ###
-PUT {{host}}/api/jury/photos/{{user2Photo1}}/score
+PUT {{host}}/api/jury/photos/{{user2Code1}}/score
 Authorization: Bearer {{jury3Token}}
 Content-Type: application/json
 

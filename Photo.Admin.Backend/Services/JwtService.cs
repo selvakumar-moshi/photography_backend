@@ -18,6 +18,9 @@ namespace Photo.Admin.Backend.Services
             _jwtSettings = jwtSettings.Value;
         }
 
+        /// <summary>Claim holding the account's <see cref="User.SessionVersion"/> when the token was issued.</summary>
+        public const string SessionVersionClaim = "sv";
+
         public int ExpiryMinutes => _jwtSettings.ExpiryMinutes;
 
         public string GenerateToken(User user)
@@ -31,7 +34,8 @@ namespace Photo.Admin.Backend.Services
                 new(ClaimTypes.NameIdentifier, user.Id),
                 new(ClaimTypes.Email, user.Email),
                 new(ClaimTypes.Name, user.FullName),
-                new(ClaimTypes.Role, user.Role)
+                new(ClaimTypes.Role, user.Role),
+                new(SessionVersionClaim, user.SessionVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
             };
             if (user.JuryNumber.HasValue)
                 claims.Add(new Claim("juryNumber", user.JuryNumber.Value.ToString()));

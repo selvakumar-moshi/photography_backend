@@ -22,53 +22,118 @@ namespace Photo.Admin.Backend.DTOs
         public string Password { get; set; } = string.Empty;
     }
 
+    /// <summary>
+    /// Contestant registration ("Create your Photographer Profile").
+    /// Every rule here is also enforced by the React form; this is the authoritative check.
+    /// Rules and permitted values live in <see cref="RegistrationRules"/>.
+    /// </summary>
     public class RegisterRequest
     {
-        // Personal information
-        [Required, StringLength(100, MinimumLength = 2)]
-        public string FullName { get; set; } = string.Empty;
+        // ── Group 1: Name and other details ──
+        [Required(ErrorMessage = "Select a salutation.")]
+        [OneOf("Mr.", "Ms.", "Dr.", "Prof.", ErrorMessage = "Select a valid salutation.")]
+        public string Salutation { get; set => field = Trim(value); } = string.Empty;
 
-        [Required, Range(5, 120)]
-        public int? Age { get; set; }
+        [Required(ErrorMessage = "Enter your first name.")]
+        [StringLength(RegistrationRules.NameMaxLength, ErrorMessage = "First name cannot exceed 30 characters.")]
+        public string FirstName { get; set => field = Trim(value); } = string.Empty;
 
-        [Required]
-        public Gender? Gender { get; set; }
+        [StringLength(RegistrationRules.NameMaxLength, ErrorMessage = "Middle name cannot exceed 30 characters.")]
+        public string? MiddleName { get; set => field = TrimToNull(value); }
 
-        [Required, StringLength(300)]
-        public string Address { get; set; } = string.Empty;
+        [Required(ErrorMessage = "Enter your last name (surname).")]
+        [StringLength(RegistrationRules.NameMaxLength, ErrorMessage = "Last name cannot exceed 30 characters.")]
+        public string LastName { get; set => field = Trim(value); } = string.Empty;
 
-        [Required, StringLength(100)]
-        public string Country { get; set; } = string.Empty;
+        /// <summary>Male, Female or NonBinary. A string (not the enum) so an unknown value gives a field error instead of failing the whole body.</summary>
+        [Required(ErrorMessage = "Select your gender.")]
+        [OneOf(nameof(Models.Gender.Male), nameof(Models.Gender.Female), nameof(Models.Gender.NonBinary), ErrorMessage = "Select a valid gender.")]
+        public string Gender { get; set => field = Trim(value); } = string.Empty;
 
-        [Required, StringLength(100)]
-        public string State { get; set; } = string.Empty;
+        /// <summary>yyyy-MM-dd.</summary>
+        [Required(ErrorMessage = "Select your date of birth.")]
+        [EligibleDateOfBirth]
+        public DateOnly? DateOfBirth { get; set; }
 
-        [Required, RegularExpression(ValidationPatterns.Pincode, ErrorMessage = "Invalid pincode.")]
-        public string Pincode { get; set; } = string.Empty;
+        [PhotographicHonours]
+        public List<string>? PhotographicHonours { get; set; }
 
-        [StringLength(150)]
-        public string? PhotographyClub { get; set; }
+        [StringLength(RegistrationRules.PhotographyClubMaxLength, ErrorMessage = "Photography club cannot exceed 50 characters.")]
+        public string? PhotographyClub { get; set => field = TrimToNull(value); }
 
-        // Contact information
-        [Required, RegularExpression(ValidationPatterns.IsdCode, ErrorMessage = "ISD code must look like +91.")]
-        public string IsdCode { get; set; } = string.Empty;
+        // ── Group 2: Address ──
+        [Required(ErrorMessage = "Enter your address.")]
+        [StringLength(RegistrationRules.AddressMaxLength, ErrorMessage = "Address cannot exceed 100 characters.")]
+        public string Address { get; set => field = Trim(value); } = string.Empty;
 
-        [Required, RegularExpression(ValidationPatterns.Mobile, ErrorMessage = "Mobile number must be 6-15 digits.")]
-        public string MobileNumber { get; set; } = string.Empty;
+        [Required(ErrorMessage = "Enter your city / town / village.")]
+        [StringLength(RegistrationRules.CityMaxLength, ErrorMessage = "City / Town / Village cannot exceed 50 characters.")]
+        public string City { get; set => field = Trim(value); } = string.Empty;
 
-        [Required, EmailAddress, StringLength(254)]
-        public string Email { get; set; } = string.Empty;
+        [Required(ErrorMessage = "Enter your state / province.")]
+        [StringLength(RegistrationRules.StateMaxLength, ErrorMessage = "State / Province cannot exceed 50 characters.")]
+        public string State { get; set => field = Trim(value); } = string.Empty;
 
-        // Account
-        [Required, RegularExpression(ValidationPatterns.Password, ErrorMessage = ValidationPatterns.PasswordMessage)]
+        [Required(ErrorMessage = "Enter your zipcode.")]
+        [StringLength(RegistrationRules.ZipcodeMaxLength, ErrorMessage = "Zipcode cannot exceed 12 characters.")]
+        [RegularExpression(RegistrationRules.Zipcode, ErrorMessage = "Enter a valid zipcode (letters, digits, spaces or hyphens).")]
+        public string Zipcode { get; set => field = Trim(value); } = string.Empty;
+
+        /// <summary>Country name exactly as in the country list (stored as before).</summary>
+        [Required(ErrorMessage = "Select your country.")]
+        [StringLength(100)]
+        [KnownCountry]
+        public string Country { get; set => field = Trim(value); } = string.Empty;
+
+        // ── Group 3: Contact information ──
+        [Required(ErrorMessage = "Enter your email address.")]
+        [StringLength(RegistrationRules.EmailMaxLength, ErrorMessage = "Email cannot exceed 254 characters.")]
+        [RegularExpression(RegistrationRules.Email, ErrorMessage = "Enter a valid email address.")]
+        public string Email { get; set => field = Trim(value); } = string.Empty;
+
+        /// <summary>ISO 3166-1 alpha-2 region the calling code was picked for (needed because several countries share +1, +7, +44 …).</summary>
+        [Required(ErrorMessage = "Select the country calling code.")]
+        [StringLength(2, MinimumLength = 2, ErrorMessage = "Select the country calling code.")]
+        public string MobileCountryCode { get; set => field = Trim(value); } = string.Empty;
+
+        [Required(ErrorMessage = "Select the country calling code.")]
+        [RegularExpression(ValidationPatterns.IsdCode, ErrorMessage = "Calling code must look like +91.")]
+        public string IsdCode { get; set => field = Trim(value); } = string.Empty;
+
+        [Required(ErrorMessage = "Enter your mobile number.")]
+        [InternationalMobile]
+        public string MobileNumber { get; set => field = Trim(value); } = string.Empty;
+
+        // ── Group 4: Create password ──
+        [Required(ErrorMessage = "Enter a password.")]
+        [RegistrationPassword]
         public string Password { get; set; } = string.Empty;
 
-        [Required, Compare(nameof(Password), ErrorMessage = "Passwords do not match.")]
+        [Required(ErrorMessage = "Confirm your password.")]
+        [StringLength(RegistrationRules.PasswordMaxLength, ErrorMessage = "Confirm password cannot exceed 15 characters.")]
+        [Compare(nameof(Password), ErrorMessage = RegistrationRules.PasswordMismatchMessage)]
         public string ConfirmPassword { get; set; } = string.Empty;
 
-        // Consent
-        [Range(typeof(bool), "true", "true", ErrorMessage = "You must accept the Terms and Conditions.")]
+        // ── Rules, Terms and Conditions ──
+        [Range(typeof(bool), "true", "true", ErrorMessage = RegistrationRules.TermsMessage)]
         public bool AcceptTerms { get; set; }
+
+        private static string Trim(string? value) => value?.Trim() ?? string.Empty;
+        private static string? TrimToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    public class EmailAvailabilityRequest
+    {
+        [Required(ErrorMessage = "Enter your email address.")]
+        [StringLength(RegistrationRules.EmailMaxLength)]
+        [RegularExpression(RegistrationRules.Email, ErrorMessage = "Enter a valid email address.")]
+        public string Email { get; set => field = value?.Trim() ?? string.Empty; } = string.Empty;
+    }
+
+    public class EmailAvailabilityResponse
+    {
+        public bool Available { get; set; }
+        public string? Message { get; set; }
     }
 
     public class ForgotPasswordRequest

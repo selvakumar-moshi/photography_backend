@@ -8,18 +8,22 @@ using Photo.Admin.Backend.Models;
 
 namespace Photo.Admin.Backend.Services
 {
-    /// <summary>Admin view of jury scores, combined rankings, CSV export and result publishing.</summary>
+    /// <summary>
+    /// Admin view of jury scores, combined rankings, CSV export and result publishing.
+    /// Blind judging: photographs are identified by entry code only, and titles/photographer details are added
+    /// only once every jury has made its final submission (<see cref="IContestSettingsService.AreIdentitiesRevealedAsync"/>).
+    /// </summary>
     public class EvaluationService : IEvaluationService
     {
         private readonly MongoDbContext _db;
-        private readonly IStorageService _storage;
+        private readonly IJudgingImageService _judging;
         private readonly IContestSettingsService _settings;
         private readonly ILogger<EvaluationService> _logger;
 
-        public EvaluationService(MongoDbContext db, IStorageService storage, IContestSettingsService settings, ILogger<EvaluationService> logger)
+        public EvaluationService(MongoDbContext db, IJudgingImageService judging, IContestSettingsService settings, ILogger<EvaluationService> logger)
         {
             _db = db;
-            _storage = storage;
+            _judging = judging;
             _settings = settings;
             _logger = logger;
         }
@@ -40,6 +44,7 @@ namespace Photo.Admin.Backend.Services
             var photoIds = scores.Select(s => s.PhotoId).Distinct().ToList();
             var photos = (await _db.Photos.Find(p => photoIds.Contains(p.Id)).ToListAsync(ct)).ToDictionary(p => p.Id);
             var juries = await JuriesByNumberAsync(ct);
+            var revealed = await _settings.AreIdentitiesRevealedAsync(await _settings.GetAsync(ct), ct);
 
             return new PagedResult<JuryScoreDetailDto>
             {
@@ -50,7 +55,8 @@ namespace Photo.Admin.Backend.Services
                     {
                         ScoreId = s.Id,
                         PhotoId = s.PhotoId,
-                        PhotoTitle = photos.GetValueOrDefault(s.PhotoId)?.Title ?? string.Empty,
+                        EntryCode = photos.GetValueOrDefault(s.PhotoId)?.EntryCode,
+                        PhotoTitle = revealed ? photos.GetValueOrDefault(s.PhotoId)?.Title : null,
                         Theme = s.Theme,
                         JuryNumber = s.JuryNumber,
                         JuryName = jury?.FullName ?? $"Jury {s.JuryNumber}",
@@ -70,6 +76,7 @@ namespace Photo.Admin.Backend.Services
         public async Task<List<PhotoScoreSummaryDto>> GetRankingsAsync(PhotoTheme? theme, CancellationToken ct = default)
         {
             var settings = await _settings.GetAsync(ct);
+            var revealed = await _settings.AreIdentitiesRevealedAsync(settings, ct);
 
             var pf = Builders<ContestPhoto>.Filter;
             var photoFilter = pf.Eq(p => p.Status, PhotoStatus.Selected);
@@ -81,8 +88,12 @@ namespace Photo.Admin.Backend.Services
                 .GroupBy(s => s.PhotoId)
                 .ToDictionary(g => g.Key, g => g.ToDictionary(s => s.JuryNumber, s => s.Score));
 
-            var ownerIds = photos.Select(p => p.UserId).Distinct().ToList();
-            var owners = (await _db.Users.Find(u => ownerIds.Contains(u.Id)).ToListAsync(ct)).ToDictionary(u => u.Id);
+            var owners = new Dictionary<string, User>();
+            if (revealed)
+            {
+                var ownerIds = photos.Select(p => p.UserId).Distinct().ToList();
+                owners = (await _db.Users.Find(u => ownerIds.Contains(u.Id)).ToListAsync(ct)).ToDictionary(u => u.Id);
+            }
 
             var rows = photos.Select(p =>
             {
@@ -92,13 +103,16 @@ namespace Photo.Admin.Backend.Services
                 return new PhotoScoreSummaryDto
                 {
                     PhotoId = p.Id,
-                    Title = p.Title,
+                    EntryCode = p.EntryCode,
                     Theme = p.Theme,
-                    ImageUrl = _storage.GetReadUrl(p.S3Key),
-                    UserId = p.UserId,
-                    PhotographerName = owner?.FullName ?? string.Empty,
-                    PhotographerEmail = owner?.Email ?? string.Empty,
-                    Country = p.Country,
+                    ImageUrl = _judging.GetUrl(p),
+                    IdentityRevealed = revealed,
+                    Title = revealed ? p.Title : null,
+                    UserId = revealed ? p.UserId : null,
+                    ContestantNumber = owner?.ContestantNumber,
+                    PhotographerName = revealed ? owner?.FullName ?? string.Empty : null,
+                    PhotographerEmail = revealed ? owner?.Email ?? string.Empty : null,
+                    Country = revealed ? p.Country : null,
                     Jury1Score = s.TryGetValue(1, out var j1) ? j1 : null,
                     Jury2Score = s.TryGetValue(2, out var j2) ? j2 : null,
                     Jury3Score = s.TryGetValue(3, out var j3) ? j3 : null,
@@ -112,7 +126,7 @@ namespace Photo.Admin.Backend.Services
             var ranked = new List<PhotoScoreSummaryDto>();
             foreach (var group in rows.GroupBy(r => r.Theme).OrderBy(g => g.Key))
             {
-                var ordered = group.OrderByDescending(r => r.TotalScore).ThenByDescending(r => r.JuryCountScored).ThenBy(r => r.Title).ToList();
+                var ordered = group.OrderByDescending(r => r.TotalScore).ThenByDescending(r => r.JuryCountScored).ThenBy(r => r.EntryCode).ToList();
                 for (var i = 0; i < ordered.Count; i++)
                 {
                     ordered[i].Rank = i > 0 && ordered[i].TotalScore == ordered[i - 1].TotalScore ? ordered[i - 1].Rank : i + 1;
@@ -153,12 +167,13 @@ namespace Photo.Admin.Backend.Services
         {
             var rows = await GetRankingsAsync(theme, ct);
             var sb = new StringBuilder();
-            sb.AppendLine("Theme,Rank,Winner,PhotoId,Title,Photographer,Email,Country,Jury1,Jury2,Jury3,JuriesScored,Total,Average");
+            // Photographer columns stay empty until every jury has submitted (blind judging).
+            sb.AppendLine("Theme,Rank,Winner,EntryCode,ContestantNumber,Title,Photographer,Email,Country,Jury1,Jury2,Jury3,JuriesScored,Total,Average");
 
             foreach (var r in rows)
             {
                 sb.AppendJoin(',',
-                    Csv(r.Theme.ToString()), r.Rank, r.IsWinner ? "Yes" : "No", Csv(r.PhotoId), Csv(r.Title),
+                    Csv(r.Theme.ToString()), r.Rank, r.IsWinner ? "Yes" : "No", Csv(r.EntryCode), Csv(r.ContestantNumber), Csv(r.Title),
                     Csv(r.PhotographerName), Csv(r.PhotographerEmail), Csv(r.Country),
                     Num(r.Jury1Score), Num(r.Jury2Score), Num(r.Jury3Score), r.JuryCountScored,
                     Num(r.TotalScore), Num(r.AverageScore));
@@ -205,9 +220,10 @@ namespace Photo.Admin.Backend.Services
             {
                 Theme = r.Theme,
                 Rank = r.Rank,
-                PhotoTitle = r.Title,
-                PhotographerName = r.PhotographerName,
-                Country = r.Country,
+                EntryCode = r.EntryCode,
+                PhotoTitle = r.Title ?? string.Empty,
+                PhotographerName = r.PhotographerName ?? string.Empty,
+                Country = r.Country ?? string.Empty,
                 ImageUrl = r.ImageUrl,
                 TotalScore = r.TotalScore,
                 AverageScore = r.AverageScore

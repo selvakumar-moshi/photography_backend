@@ -16,14 +16,6 @@ namespace Photo.Admin.Backend.Services
     /// </summary>
     public class S3StorageService : IStorageService
     {
-        private static readonly Dictionary<string, string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".jpg"] = "image/jpeg",
-            [".jpeg"] = "image/jpeg",
-            [".png"] = "image/png",
-            [".webp"] = "image/webp"
-        };
-
         private readonly IAmazonS3 _s3;
         private readonly PhotoUploadOptions _options;
         private readonly ILogger<S3StorageService> _logger;
@@ -41,13 +33,8 @@ namespace Photo.Admin.Backend.Services
 
         public async Task<StoredFile> UploadImageAsync(IFormFile file, string ownerId, CancellationToken ct = default)
         {
-            var contentType = await ValidateImageAsync(file, ct);
-            var extension = contentType switch
-            {
-                "image/png" => ".png",
-                "image/webp" => ".webp",
-                _ => ".jpg"
-            };
+            var contentType = await ImageFileValidator.ValidateAsync(file, _options, ct);
+            var extension = ImageFileValidator.ExtensionFor(contentType);
 
             var key = $"{_options.KeyPrefix.Trim('/')}/{ownerId}/{Guid.NewGuid():N}{extension}";
 
@@ -67,7 +54,36 @@ namespace Photo.Admin.Backend.Services
                 throw new AppException($"Image upload failed (S3 status {response.HttpStatusCode}).", System.Net.HttpStatusCode.BadGateway);
 
             _logger.LogInformation("Uploaded image to S3 key {Key} ({Size} bytes)", key, file.Length);
-            return new StoredFile(key, contentType, file.Length, SanitizeFileName(file.FileName));
+            return new StoredFile(key, contentType, file.Length, ImageFileValidator.SanitizeFileName(file.FileName));
+        }
+
+        public async Task PutAsync(string key, byte[] data, string contentType, string? downloadFileName, CancellationToken ct = default)
+        {
+            using var stream = new MemoryStream(data, writable: false);
+            var request = new PutObjectRequest
+            {
+                BucketName = _bucketName,
+                Key = key,
+                InputStream = stream,
+                ContentType = contentType,
+                ServerSideEncryptionMethod = ServerSideEncryptionMethod.AES256,
+                AutoCloseStream = false
+            };
+            if (!string.IsNullOrWhiteSpace(downloadFileName))
+                request.Headers.ContentDisposition = $"inline; filename=\"{ImageFileValidator.SanitizeFileName(downloadFileName).Replace("\"", "")}\"";
+
+            var response = await _s3.PutObjectAsync(request, ct);
+            if (response.HttpStatusCode != System.Net.HttpStatusCode.OK)
+                throw new AppException($"Image upload failed (S3 status {response.HttpStatusCode}).", System.Net.HttpStatusCode.BadGateway);
+        }
+
+        public async Task<byte[]> ReadAsync(string key, CancellationToken ct = default)
+        {
+            using var response = await _s3.GetObjectAsync(_bucketName, key, ct);
+            await using var body = response.ResponseStream;
+            using var buffer = new MemoryStream();
+            await body.CopyToAsync(buffer, ct);
+            return buffer.ToArray();
         }
 
         public async Task DeleteAsync(string key, CancellationToken ct = default)
@@ -100,48 +116,5 @@ namespace Photo.Admin.Backend.Services
             });
         }
 
-        private async Task<string> ValidateImageAsync(IFormFile file, CancellationToken ct)
-        {
-            if (file == null || file.Length == 0)
-                throw new ValidationException("Image file is required.");
-
-            if (file.Length < _options.MinFileSizeBytes || file.Length > _options.MaxFileSizeBytes)
-                throw new ValidationException(
-                    $"Image size must be between {_options.MinFileSizeMB} MB and {_options.MaxFileSizeMB} MB " +
-                    $"(uploaded file is {file.Length / (1024d * 1024d):0.##} MB).");
-
-            var ext = Path.GetExtension(file.FileName);
-            if (string.IsNullOrEmpty(ext) || !AllowedExtensions.ContainsKey(ext))
-                throw new ValidationException("Only JPG, PNG or WEBP images are allowed.");
-
-            var header = new byte[12];
-            await using (var s = file.OpenReadStream())
-            {
-                var read = await s.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, ct);
-                if (read < header.Length)
-                    throw new ValidationException("The uploaded file is not a valid image.");
-            }
-
-            var detected = DetectImageType(header)
-                ?? throw new ValidationException("The uploaded file is not a valid JPG, PNG or WEBP image.");
-
-            return detected;
-        }
-
-        private static string? DetectImageType(byte[] h)
-        {
-            if (h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) return "image/jpeg";
-            if (h[0] == 0x89 && h[1] == 0x50 && h[2] == 0x4E && h[3] == 0x47) return "image/png";
-            if (h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F' &&
-                h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P') return "image/webp";
-            return null;
-        }
-
-        private static string SanitizeFileName(string fileName)
-        {
-            var name = Path.GetFileName(fileName ?? string.Empty);
-            foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-            return name.Length > 200 ? name[..200] : name;
-        }
     }
 }

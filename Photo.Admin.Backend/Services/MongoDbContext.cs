@@ -48,6 +48,7 @@ namespace Photo.Admin.Backend.Services
         public IMongoCollection<ContestPhoto> Photos => _database.GetCollection<ContestPhoto>("photos");
         public IMongoCollection<JuryScore> JuryScores => _database.GetCollection<JuryScore>("jury_scores");
         public IMongoCollection<ContestSettings> ContestSettings => _database.GetCollection<ContestSettings>("contest_settings");
+        public IMongoCollection<Counter> Counters => _database.GetCollection<Counter>("counters");
 
         /// <summary>camelCase field names, enums stored as strings, unknown fields ignored.</summary>
         private static void RegisterConventions()

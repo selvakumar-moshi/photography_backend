@@ -9,18 +9,20 @@ namespace Photo.Admin.Backend.Services
     /// <summary>
     /// Jury scoring. Every query is scoped to the caller's own JuryNumber, so a jury member can never
     /// read another jury's scores, and photographer identity is never returned.
+    /// Blind judging: photographs are addressed by their entry code (never the database id, whose embedded
+    /// timestamp would reveal upload order) and listed in entry-code order, which is random within a theme.
     /// </summary>
     public class JuryService : IJuryService
     {
         private readonly MongoDbContext _db;
-        private readonly IStorageService _storage;
+        private readonly IJudgingImageService _judging;
         private readonly IContestSettingsService _settings;
         private readonly ILogger<JuryService> _logger;
 
-        public JuryService(MongoDbContext db, IStorageService storage, IContestSettingsService settings, ILogger<JuryService> logger)
+        public JuryService(MongoDbContext db, IJudgingImageService judging, IContestSettingsService settings, ILogger<JuryService> logger)
         {
             _db = db;
-            _storage = storage;
+            _judging = judging;
             _settings = settings;
             _logger = logger;
         }
@@ -44,7 +46,7 @@ namespace Photo.Admin.Backend.Services
 
             var (skip, take) = Guard.Paging(filter);
             var total = await _db.Photos.CountDocumentsAsync(query, cancellationToken: ct);
-            var photos = await _db.Photos.Find(query).SortBy(x => x.Theme).ThenBy(x => x.CreatedAt)
+            var photos = await _db.Photos.Find(query).SortBy(x => x.Theme).ThenBy(x => x.EntryCode)
                 .Skip(skip).Limit(take).ToListAsync(ct);
 
             var ids = photos.Select(p => p.Id).ToList();
@@ -53,25 +55,25 @@ namespace Photo.Admin.Backend.Services
 
             return new PagedResult<JuryPhotoDto>
             {
-                Items = photos.Select(p => p.ToJuryPhotoDto(_storage.GetReadUrl(p.S3Key), myScores.GetValueOrDefault(p.Id))).ToList(),
+                Items = photos.Select(p => p.ToJuryPhotoDto(_judging.GetUrl(p), myScores.GetValueOrDefault(p.Id))).ToList(),
                 Page = filter.Page,
                 PageSize = take,
                 TotalCount = total
             };
         }
 
-        public async Task<JuryPhotoDto> GetPhotoAsync(string juryUserId, string photoId, CancellationToken ct = default)
+        public async Task<JuryPhotoDto> GetPhotoAsync(string juryUserId, string entryCode, CancellationToken ct = default)
         {
             var jury = await GetJuryAsync(juryUserId, ct);
             await EnsureEvaluationOpenAsync(ct);
-            var photo = await GetSelectedPhotoAsync(photoId, ct);
+            var photo = await GetSelectedPhotoAsync(entryCode, ct);
 
             var myScore = await _db.JuryScores.Find(s => s.PhotoId == photo.Id && s.JuryNumber == jury.JuryNumber!.Value)
                 .FirstOrDefaultAsync(ct);
-            return photo.ToJuryPhotoDto(_storage.GetReadUrl(photo.S3Key), myScore);
+            return photo.ToJuryPhotoDto(_judging.GetUrl(photo), myScore);
         }
 
-        public async Task<JuryPhotoDto> SaveScoreAsync(string juryUserId, string photoId, SaveScoreRequest request, CancellationToken ct = default)
+        public async Task<JuryPhotoDto> SaveScoreAsync(string juryUserId, string entryCode, SaveScoreRequest request, CancellationToken ct = default)
         {
             var jury = await GetJuryAsync(juryUserId, ct);
             var settings = await EnsureEvaluationOpenAsync(ct);
@@ -83,7 +85,7 @@ namespace Photo.Admin.Backend.Services
             if (score < 0 || score > settings.MaxScore)
                 throw new ValidationException($"Score must be between 0 and {settings.MaxScore}.");
 
-            var photo = await GetSelectedPhotoAsync(photoId, ct);
+            var photo = await GetSelectedPhotoAsync(entryCode, ct);
             var juryNumber = jury.JuryNumber!.Value;
             var now = DateTime.UtcNow;
             var comments = string.IsNullOrWhiteSpace(request.Comments) ? null : request.Comments.Trim();
@@ -101,7 +103,7 @@ namespace Photo.Admin.Backend.Services
                 new UpdateOptions { IsUpsert = true }, ct);
 
             var saved = await _db.JuryScores.Find(s => s.PhotoId == photo.Id && s.JuryNumber == juryNumber).FirstOrDefaultAsync(ct);
-            return photo.ToJuryPhotoDto(_storage.GetReadUrl(photo.S3Key), saved);
+            return photo.ToJuryPhotoDto(_judging.GetUrl(photo), saved);
         }
 
         public async Task<JuryProgressDto> GetProgressAsync(string juryUserId, CancellationToken ct = default)
@@ -183,11 +185,11 @@ namespace Photo.Admin.Backend.Services
             return settings;
         }
 
-        private async Task<ContestPhoto> GetSelectedPhotoAsync(string photoId, CancellationToken ct)
+        private async Task<ContestPhoto> GetSelectedPhotoAsync(string entryCode, CancellationToken ct)
         {
-            Guard.ValidId(photoId, "Photo");
-            return await _db.Photos.Find(x => x.Id == photoId && x.Status == PhotoStatus.Selected).FirstOrDefaultAsync(ct)
-                ?? throw new NotFoundException("Photo", photoId);
+            var code = EntryCodeFormat.NormalizeEntryCode(entryCode) ?? throw new NotFoundException("Photo", entryCode ?? string.Empty);
+            return await _db.Photos.Find(x => x.EntryCode == code && x.Status == PhotoStatus.Selected).FirstOrDefaultAsync(ct)
+                ?? throw new NotFoundException("Photo", code);
         }
     }
 }

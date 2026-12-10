@@ -13,13 +13,16 @@ namespace Photo.Admin.Backend.Services
         private readonly MongoDbContext _db;
         private readonly IStorageService _storage;
         private readonly IContestSettingsService _settings;
+        private readonly IJudgingImageService _judging;
         private readonly ILogger<AdminService> _logger;
 
-        public AdminService(MongoDbContext db, IStorageService storage, IContestSettingsService settings, ILogger<AdminService> logger)
+        public AdminService(MongoDbContext db, IStorageService storage, IContestSettingsService settings,
+            IJudgingImageService judging, ILogger<AdminService> logger)
         {
             _db = db;
             _storage = storage;
             _settings = settings;
+            _judging = judging;
             _logger = logger;
         }
 
@@ -70,7 +73,8 @@ namespace Photo.Admin.Backend.Services
             if (!string.IsNullOrWhiteSpace(filter.Search))
             {
                 var rx = new BsonRegularExpression(Regex.Escape(filter.Search.Trim()), "i");
-                query &= f.Or(f.Regex(x => x.FullName, rx), f.Regex(x => x.Email, rx), f.Regex(x => x.MobileNumber, rx));
+                query &= f.Or(f.Regex(x => x.FullName, rx), f.Regex(x => x.Email, rx), f.Regex(x => x.MobileNumber, rx),
+                              f.Regex(x => x.ContestantNumber, rx));
             }
 
             var (skip, take) = Guard.Paging(filter);
@@ -93,11 +97,14 @@ namespace Photo.Admin.Backend.Services
             var user = await _db.Users.Find(x => x.Id == userId).FirstOrDefaultAsync(ct)
                 ?? throw new NotFoundException("User", userId);
 
+            // Business decision: Admin always sees an individual contestant's photographs here (to screen and
+            // delete unwanted ones), even during blind judging. This links the contestant to their entry codes for
+            // Admin only; the Photographs list and the jury view stay blind until identities are revealed.
             var photos = await _db.Photos.Find(x => x.UserId == userId).SortByDescending(x => x.CreatedAt).ToListAsync(ct);
             return new AdminUserDetailDto
             {
                 User = user.ToAdminUserDto(photos.Count),
-                Photos = photos.Select(p => p.ToAdminPhotoDto(_storage.GetReadUrl(p.S3Key), user)).ToList()
+                Photos = photos.Select(p => p.ToAdminPhotoDto(_judging.GetUrl(p), user, revealed: true)).ToList()
             };
         }
 
@@ -113,6 +120,44 @@ namespace Photo.Admin.Backend.Services
             if (result.MatchedCount == 0) throw new NotFoundException("User", userId);
 
             _logger.LogInformation("Admin {AdminId} set user {UserId} active={IsActive}", adminId, userId, isActive);
+        }
+
+        // ───────────────────────── Photos: removal ─────────────────────────
+
+        /// <summary>
+        /// Admin screening: permanently removes one unwanted / inappropriate photograph. Only that photograph
+        /// is affected; the contestant's account and other photographs stay as they are.
+        /// Same order as the participant delete workflow: database first (photo record, then any jury scores
+        /// for it), then the image files (original and judging copy; a failed file delete is logged, not fatal).
+        /// Once the record is gone the photo no longer appears to the contestant, the admin lists or the jury.
+        /// Refused after results are published, so the published results stay consistent.
+        /// </summary>
+        public async Task<DeletePhotoResultDto> DeletePhotoAsync(string adminId, string photoId, CancellationToken ct = default)
+        {
+            Guard.ValidId(photoId, "Photo");
+            var photo = await _db.Photos.Find(x => x.Id == photoId).FirstOrDefaultAsync(ct)
+                ?? throw new NotFoundException("Photo", photoId);
+
+            var settings = await _settings.GetAsync(ct);
+            if (settings.ResultsPublished)
+                throw new ConflictException("Photographs cannot be deleted after the results have been published.");
+
+            var deleted = await _db.Photos.DeleteOneAsync(x => x.Id == photo.Id, ct);
+            if (deleted.DeletedCount == 0)
+                throw new NotFoundException("Photo", photoId);
+
+            // After the record is gone no new score can be saved for it, so this sweep is final.
+            var scores = await _db.JuryScores.DeleteManyAsync(x => x.PhotoId == photo.Id, ct);
+
+            foreach (var key in new[] { photo.S3Key, photo.JudgingKey }.Where(k => !string.IsNullOrWhiteSpace(k)).Distinct())
+                await _storage.DeleteAsync(key!, CancellationToken.None);
+
+            // Audit trail: who removed which entry, whose it was, and its state at the time.
+            _logger.LogWarning(
+                "Admin {AdminId} deleted photo {PhotoId} ({EntryCode}, {Theme}, {Status}) of contestant {UserId}; {Scores} jury scores removed",
+                adminId, photo.Id, photo.EntryCode, photo.Theme, photo.Status, photo.UserId, scores.DeletedCount);
+
+            return new DeletePhotoResultDto { PhotoId = photo.Id, JuryScoresDeleted = (int)scores.DeletedCount };
         }
 
         public async Task<AdminUserDto> CreateStaffAsync(CreateStaffRequest request, CancellationToken ct = default)
@@ -161,12 +206,15 @@ namespace Photo.Admin.Backend.Services
 
         public async Task<PagedResult<AdminPhotoDto>> GetPhotosAsync(PhotoFilterRequest filter, CancellationToken ct = default)
         {
+            var revealed = await _settings.AreIdentitiesRevealedAsync(await _settings.GetAsync(ct), ct);
             var f = Builders<ContestPhoto>.Filter;
             var query = f.Empty;
 
             if (filter.Theme.HasValue) query &= f.Eq(x => x.Theme, filter.Theme.Value);
             if (filter.Status.HasValue) query &= f.Eq(x => x.Status, filter.Status.Value);
             if (filter.HasAward.HasValue) query &= f.Eq(x => x.HasAward, filter.HasAward.Value);
+            if (!revealed && (!string.IsNullOrWhiteSpace(filter.UserId) || !string.IsNullOrWhiteSpace(filter.Country)))
+                throw new BadRequestException("Filtering photographs by contestant or country is available once all juries have submitted their final evaluation.");
             if (!string.IsNullOrWhiteSpace(filter.UserId))
             {
                 Guard.ValidId(filter.UserId, "User");
@@ -177,18 +225,24 @@ namespace Photo.Admin.Backend.Services
             if (!string.IsNullOrWhiteSpace(filter.Search))
             {
                 var rx = new BsonRegularExpression(Regex.Escape(filter.Search.Trim()), "i");
-                query &= f.Or(f.Regex(x => x.Title, rx), f.Regex(x => x.Description, rx),
-                              f.Regex(x => x.Location, rx), f.Regex(x => x.Country, rx));
+                // While blind, only the entry code is searchable: the contestant's own text could identify them.
+                query &= revealed
+                    ? f.Or(f.Regex(x => x.EntryCode, rx), f.Regex(x => x.Title, rx), f.Regex(x => x.Description, rx),
+                           f.Regex(x => x.Location, rx), f.Regex(x => x.Country, rx))
+                    : f.Regex(x => x.EntryCode, rx);
             }
 
             var (skip, take) = Guard.Paging(filter);
             var total = await _db.Photos.CountDocumentsAsync(query, cancellationToken: ct);
-            var photos = await _db.Photos.Find(query).SortByDescending(x => x.CreatedAt).Skip(skip).Limit(take).ToListAsync(ct);
-            var owners = await UsersByIdAsync(photos.Select(p => p.UserId), ct);
+            // While blind, order by the random entry code: upload order would put one contestant's photographs side by side.
+            var find = _db.Photos.Find(query);
+            var sorted = revealed ? find.SortByDescending(x => x.CreatedAt) : find.SortBy(x => x.EntryCode);
+            var photos = await sorted.Skip(skip).Limit(take).ToListAsync(ct);
+            var owners = revealed ? await UsersByIdAsync(photos.Select(p => p.UserId), ct) : new Dictionary<string, User>();
 
             return new PagedResult<AdminPhotoDto>
             {
-                Items = photos.Select(p => p.ToAdminPhotoDto(_storage.GetReadUrl(p.S3Key), owners.GetValueOrDefault(p.UserId))).ToList(),
+                Items = photos.Select(p => p.ToAdminPhotoDto(_judging.GetUrl(p), owners.GetValueOrDefault(p.UserId), revealed)).ToList(),
                 Page = filter.Page,
                 PageSize = take,
                 TotalCount = total
@@ -198,8 +252,9 @@ namespace Photo.Admin.Backend.Services
         public async Task<AdminPhotoDto> GetPhotoAsync(string photoId, CancellationToken ct = default)
         {
             var photo = await GetPhotoEntityAsync(photoId, ct);
-            var owner = await _db.Users.Find(x => x.Id == photo.UserId).FirstOrDefaultAsync(ct);
-            return photo.ToAdminPhotoDto(_storage.GetReadUrl(photo.S3Key), owner);
+            var revealed = await _settings.AreIdentitiesRevealedAsync(await _settings.GetAsync(ct), ct);
+            var owner = revealed ? await _db.Users.Find(x => x.Id == photo.UserId).FirstOrDefaultAsync(ct) : null;
+            return photo.ToAdminPhotoDto(_judging.GetUrl(photo), owner, revealed);
         }
 
         public async Task<AdminPhotoDto> ReviewPhotoAsync(string adminId, string photoId, ReviewPhotoRequest request, CancellationToken ct = default)
@@ -266,6 +321,12 @@ namespace Photo.Admin.Backend.Services
             var anySelected = await _db.Photos.Find(x => x.Status == PhotoStatus.Selected).AnyAsync(ct);
             if (!anySelected)
                 throw new ConflictException("Select at least one photograph before opening jury evaluation.");
+
+            // Juries may only ever see judging copies. Older photographs get theirs from the startup backfill.
+            var notReady = await _db.Photos.CountDocumentsAsync(
+                x => x.Status == PhotoStatus.Selected && (x.EntryCode == null || x.JudgingKey == null), cancellationToken: ct);
+            if (notReady > 0)
+                throw new ConflictException($"{notReady} selected photograph(s) do not have a judging copy yet. Wait a minute and try again; if this persists, check the server log.");
 
             var rejected = await RejectPendingAsync(adminId, null, ct);
             var now = DateTime.UtcNow;
